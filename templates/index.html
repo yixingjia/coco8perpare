@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <h1>兔语翻译官-数据集准备工具</h1>
+        <p class="lead">创建和管理YOLOv11训练的COCO8格式数据集</p>
+        
+        <div class="d-grid gap-2 d-md-block mb-4">
+            <a href="{{ url_for('create_project') }}" class="btn btn-primary btn-lg">创建新数据集</a>
+        </div>
+
+        {% if projects %}
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">现有数据集项目</h5>
+            </div>
+            <div class="card-body">
+                <div class="list-group">
+                    {% for project in projects %}
+                    <a href="{{ url_for('edit_images', project_id=project.id) }}" class="list-group-item list-group-item-action">
+                        <div class="d-flex w-100 justify-content-between">
+                            <h6 class="mb-1">{{ project.name }}</h6>
+                            <small>{{ project.created_at }}</small>
+                        </div>
+                        <p class="mb-1">状态: {{ project.status }}</p>
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="alert alert-info">
+            <h4>还没有任何数据集项目</h4>
+            <p>点击上面的按钮开始创建你的第一个数据集项目。</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+.bbox-overlay {
+    position: absolute;
+    border: 2px solid #ff0000;
+    background-color: rgba(255, 0, 0, 0.2);
+    cursor: move;
+}
+
+.bbox-handle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background-color: #ff0000;
+    border: 1px solid #ffffff;
+}
+
+.bbox-handle-nw { top: -5px; left: -5px; cursor: nw-resize; }
+.bbox-handle-ne { top: -5px; right: -5px; cursor: ne-resize; }
+.bbox-handle-sw { bottom: -5px; left: -5px; cursor: sw-resize; }
+.bbox-handle-se { bottom: -5px; right: -5px; cursor: se-resize; }
+
+.annotation-item {
+    padding: 8px;
+    margin-bottom: 5px;
+    background-color: #f8f9fa;
+    border-radius: 4px;
+    border-left: 4px solid #007bff;
+}
+
+.image-container-wrapper {
+    position: relative;
+    display: inline-block;
+}

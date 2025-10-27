@@ -1,0 +1,413 @@
+class ImageEditor {
+    constructor() {
+        this.currentImageId = null;
+        this.currentBbox = null;
+        this.cropper = null;
+        this.isDrawing = false;
+        this.annotations = [];
+        
+        this.initializeEventListeners();
+        this.loadAnnotationCounts();
+    }
+
+    initializeEventListeners() {
+        // 图片选择
+        document.querySelectorAll('.image-item').forEach(item => {
+            item.addEventListener('click', (e) => {
+                e.preventDefault();
+                this.selectImage(
+                    item.dataset.imageId,
+                    item.dataset.imageUrl
+                );
+            });
+        });
+
+        // 标注按钮
+        document.getElementById('addBboxBtn').addEventListener('click', () => this.startBboxDrawing());
+        document.getElementById('clearBboxBtn').addEventListener('click', () => this.clearCurrentBbox());
+        document.getElementById('saveAnnotationBtn').addEventListener('click', () => this.saveAnnotation());
+
+        // 导出按钮
+        document.getElementById('exportBtn').addEventListener('click', () => this.exportCoco8());
+    }
+
+    async selectImage(imageId, imageUrl) {
+        this.currentImageId = imageId;
+        document.getElementById('currentImageId').value = imageId;
+        
+        // 显示图片容器，隐藏提示信息
+        document.getElementById('imageContainer').style.display = 'block';
+        document.getElementById('noImageMessage').style.display = 'none';
+        
+        // 更新图片源
+        const imgElement = document.getElementById('editImage');
+        imgElement.src = imageUrl;
+        
+        // 启用按钮
+        document.getElementById('addBboxBtn').disabled = false;
+        document.getElementById('clearBboxBtn').disabled = false;
+        
+        // 加载标注
+        await this.loadAnnotations();
+        
+        // 初始化裁剪器（用于缩放和移动）
+        this.initializeCropper();
+    }
+
+    initializeCropper() {
+        const image = document.getElementById('editImage');
+        
+        if (this.cropper) {
+            this.cropper.destroy();
+        }
+        
+        this.cropper = new Cropper(image, {
+            aspectRatio: 640/480,
+            viewMode: 1,
+            ready: () => {
+                // 强制设置为640x480
+                this.cropper.setData({
+                    width: 640,
+                    height: 480
+                });
+            }
+        });
+    }
+
+    startBboxDrawing() {
+        this.isDrawing = true;
+        this.createBboxOverlay();
+    }
+
+    createBboxOverlay() {
+        // 创建边界框叠加层
+        const container = document.getElementById('imageContainer');
+        
+        // 移除现有的边界框
+        this.clearCurrentBbox();
+        
+        this.currentBbox = document.createElement('div');
+        this.currentBbox.className = 'bbox-overlay';
+        this.currentBbox.style.cssText = `
+            position: absolute;
+            border: 2px solid red;
+            background: rgba(255,0,0,0.2);
+            cursor: move;
+            width: 100px;
+            height: 100px;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        `;
+        
+        // 添加调整大小的手柄
+        this.addResizeHandles(this.currentBbox);
+        
+        container.appendChild(this.currentBbox);
+        this.makeDraggable(this.currentBbox);
+        this.updateBboxValues();
+    }
+
+    addResizeHandles(bbox) {
+        const handles = ['nw', 'ne', 'sw', 'se'];
+        handles.forEach(pos => {
+            const handle = document.createElement('div');
+            handle.className = `bbox-handle bbox-handle-${pos}`;
+            bbox.appendChild(handle);
+            this.makeResizable(handle, bbox, pos);
+        });
+    }
+
+    makeDraggable(element) {
+        let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+        
+        element.onmousedown = dragMouseDown;
+        
+        function dragMouseDown(e) {
+            e.preventDefault();
+            pos3 = e.clientX;
+            pos4 = e.clientY;
+            document.onmouseup = closeDragElement;
+            document.onmousemove = elementDrag;
+        }
+        
+        const elementDrag = (e) => {
+            e.preventDefault();
+            pos1 = pos3 - e.clientX;
+            pos2 = pos4 - e.clientY;
+            pos3 = e.clientX;
+            pos4 = e.clientY;
+            
+            const container = document.getElementById('imageContainer');
+            const containerRect = container.getBoundingClientRect();
+            const imgElement = document.getElementById('editImage');
+            const imgRect = imgElement.getBoundingClientRect();
+            
+            // 计算相对于图片的位置
+            let newTop = element.offsetTop - pos2;
+            let newLeft = element.offsetLeft - pos1;
+            
+            // 限制在图片范围内
+            newTop = Math.max(0, Math.min(newTop, imgRect.height - element.offsetHeight));
+            newLeft = Math.max(0, Math.min(newLeft, imgRect.width - element.offsetWidth));
+            
+            element.style.top = newTop + 'px';
+            element.style.left = newLeft + 'px';
+            
+            this.updateBboxValues();
+        }.bind(this);
+        
+        function closeDragElement() {
+            document.onmouseup = null;
+            document.onmousemove = null;
+        }
+    }
+
+    makeResizable(handle, bbox, position) {
+        handle.onmousedown = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const startWidth = parseInt(document.defaultView.getComputedStyle(bbox).width, 10);
+            const startHeight = parseInt(document.defaultView.getComputedStyle(bbox).height, 10);
+            const startLeft = parseInt(document.defaultView.getComputedStyle(bbox).left, 10);
+            const startTop = parseInt(document.defaultView.getComputedStyle(bbox).top, 10);
+            
+            document.onmousemove = resize;
+            document.onmouseup = stopResize;
+            
+            function resize(e) {
+                const imgElement = document.getElementById('editImage');
+                const imgRect = imgElement.getBoundingClientRect();
+                
+                let newWidth = startWidth;
+                let newHeight = startHeight;
+                let newLeft = startLeft;
+                let newTop = startTop;
+                
+                const deltaX = e.clientX - startX;
+                const deltaY = e.clientY - startY;
+                
+                switch (position) {
+                    case 'se':
+                        newWidth = Math.max(20, startWidth + deltaX);
+                        newHeight = Math.max(20, startHeight + deltaY);
+                        break;
+                    case 'sw':
+                        newWidth = Math.max(20, startWidth - deltaX);
+                        newHeight = Math.max(20, startHeight + deltaY);
+                        newLeft = startLeft + deltaX;
+                        break;
+                    case 'ne':
+                        newWidth = Math.max(20, startWidth + deltaX);
+                        newHeight = Math.max(20, startHeight - deltaY);
+                        newTop = startTop + deltaY;
+                        break;
+                    case 'nw':
+                        newWidth = Math.max(20, startWidth - deltaX);
+                        newHeight = Math.max(20, startHeight - deltaY);
+                        newLeft = startLeft + deltaX;
+                        newTop = startTop + deltaY;
+                        break;
+                }
+                
+                // 限制在图片范围内
+                if (newLeft < 0) {
+                    newWidth += newLeft;
+                    newLeft = 0;
+                }
+                if (newTop < 0) {
+                    newHeight += newTop;
+                    newTop = 0;
+                }
+                if (newLeft + newWidth > imgRect.width) {
+                    newWidth = imgRect.width - newLeft;
+                }
+                if (newTop + newHeight > imgRect.height) {
+                    newHeight = imgRect.height - newTop;
+                }
+                
+                bbox.style.width = newWidth + 'px';
+                bbox.style.height = newHeight + 'px';
+                bbox.style.left = newLeft + 'px';
+                bbox.style.top = newTop + 'px';
+                
+                this.updateBboxValues();
+            }.bind(this)
+            
+            function stopResize() {
+                document.onmousemove = null;
+                document.onmouseup = null;
+            }
+        }.bind(this)
+    }
+
+    updateBboxValues() {
+        if (!this.currentBbox) return;
+        
+        const imgElement = document.getElementById('editImage');
+        const imgRect = imgElement.getBoundingClientRect();
+        const bboxRect = this.currentBbox.getBoundingClientRect();
+        
+        // 计算相对于图片的位置和尺寸
+        const relativeX = (bboxRect.left - imgRect.left + bboxRect.width / 2) / imgRect.width;
+        const relativeY = (bboxRect.top - imgRect.top + bboxRect.height / 2) / imgRect.height;
+        const relativeWidth = bboxRect.width / imgRect.width;
+        const relativeHeight = bboxRect.height / imgRect.height;
+        
+        // 更新显示值
+        document.getElementById('xCenter').value = relativeX.toFixed(4);
+        document.getElementById('yCenter').value = relativeY.toFixed(4);
+        document.getElementById('bboxWidth').value = relativeWidth.toFixed(4);
+        document.getElementById('bboxHeight').value = relativeHeight.toFixed(4);
+        
+        // 显示控制面板
+        document.getElementById('bboxControls').style.display = 'block';
+    }
+
+    clearCurrentBbox() {
+        if (this.currentBbox) {
+            this.currentBbox.remove();
+            this.currentBbox = null;
+        }
+        document.getElementById('bboxControls').style.display = 'none';
+    }
+
+    async saveAnnotation() {
+        if (!this.currentBbox || !this.currentImageId) return;
+        
+        const annotation = {
+            x_center: parseFloat(document.getElementById('xCenter').value),
+            y_center: parseFloat(document.getElementById('yCenter').value),
+            width: parseFloat(document.getElementById('bboxWidth').value),
+            height: parseFloat(document.getElementById('bboxHeight').value),
+            class_id: 0
+        };
+        
+        try {
+            const response = await fetch(`/api/image/${this.currentImageId}/annotations`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(annotation)
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                alert('标注保存成功！');
+                this.clearCurrentBbox();
+                await this.loadAnnotations();
+                await this.loadAnnotationCounts();
+            }
+        } catch (error) {
+            console.error('保存标注失败:', error);
+            alert('保存标注失败，请重试');
+        }
+    }
+
+    async loadAnnotations() {
+        if (!this.currentImageId) return;
+        
+        try {
+            const response = await fetch(`/api/image/${this.currentImageId}/annotations`);
+            this.annotations = await response.json();
+            this.displayAnnotations();
+        } catch (error) {
+            console.error('加载标注失败:', error);
+        }
+    }
+
+    displayAnnotations() {
+        const container = document.getElementById('annotationsList');
+        container.innerHTML = '';
+        
+        if (this.annotations.length === 0) {
+            container.innerHTML = '<p class="text-muted">暂无标注</p>';
+            return;
+        }
+        
+        this.annotations.forEach(ann => {
+            const div = document.createElement('div');
+            div.className = 'annotation-item';
+            div.innerHTML = `
+                <strong>类别 ${ann.class_id}</strong><br>
+                位置: (${ann.x_center.toFixed(4)}, ${ann.y_center.toFixed(4)})<br>
+                尺寸: ${ann.width.toFixed(4)} × ${ann.height.toFixed(4)}
+                <button class="btn btn-sm btn-danger float-end delete-annotation" data-id="${ann.id}">删除</button>
+            `;
+            container.appendChild(div);
+        });
+        
+        // 添加删除事件监听
+        container.querySelectorAll('.delete-annotation').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const annotationId = e.target.dataset.id;
+                await this.deleteAnnotation(annotationId);
+            });
+        });
+    }
+
+    async deleteAnnotation(annotationId) {
+        try {
+            const response = await fetch(`/api/image/${this.currentImageId}/annotations?annotation_id=${annotationId}`, {
+                method: 'DELETE'
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                await this.loadAnnotations();
+                await this.loadAnnotationCounts();
+            }
+        } catch (error) {
+            console.error('删除标注失败:', error);
+        }
+    }
+
+    async loadAnnotationCounts() {
+        const projectId = document.getElementById('projectId').value;
+        
+        try {
+            const imageItems = document.querySelectorAll('.image-item');
+            
+            for (const item of imageItems) {
+                const imageId = item.dataset.imageId;
+                const response = await fetch(`/api/image/${imageId}/annotations`);
+                const annotations = await response.json();
+                
+                const badge = item.querySelector('.annotation-count');
+                badge.textContent = annotations.length;
+                badge.className = `badge ${annotations.length > 0 ? 'bg-success' : 'bg-secondary'} annotation-count`;
+            }
+        } catch (error) {
+            console.error('加载标注计数失败:', error);
+        }
+    }
+
+    async exportCoco8() {
+        const projectId = document.getElementById('projectId').value;
+        
+        try {
+            const response = await fetch(`/export_coco8/${projectId}`);
+            const result = await response.json();
+            
+            if (result.success) {
+                alert(`导出成功！文件已保存到: ${result.export_path}`);
+            } else {
+                alert('导出失败，请重试');
+            }
+        } catch (error) {
+            console.error('导出失败:', error);
+            alert('导出失败，请重试');
+        }
+    }
+}
+
+// 初始化编辑器
+document.addEventListener('DOMContentLoaded', function() {
+    new ImageEditor();
+});
